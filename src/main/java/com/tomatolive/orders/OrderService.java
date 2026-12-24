@@ -6,7 +6,9 @@ import com.tomatolive.auth.Role;
 import com.tomatolive.common.ApiException;
 import com.tomatolive.orders.OrderDtos.CreateOrderRequest;
 import com.tomatolive.orders.OrderDtos.CreateOrderResult;
+import com.tomatolive.orders.OrderDtos.OrderItemInput;
 import com.tomatolive.orders.OrderDtos.OrderResponse;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
@@ -37,6 +39,8 @@ public class OrderService {
         }
 
         UUID customerId = resolveCustomerId(req, principal);
+        BigDecimal resolvedTotal = resolveTotal(req);
+
         double[] restaurantCoords = orderRepository.findRestaurantCoords(req.restaurantId())
             .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "RESTAURANT_NOT_FOUND", "Restaurant not found"));
 
@@ -49,7 +53,7 @@ public class OrderService {
             customerId,
             req.restaurantId(),
             OrderStatus.PLACED.name(),
-            req.total(),
+            resolvedTotal,
             deliveryLat,
             deliveryLng,
             idempotencyKey.trim()
@@ -115,7 +119,6 @@ public class OrderService {
         orderRepository.insertEvent(orderId, currentStatus.name(), nextStatus.name(), principal.actorId());
 
         if (nextStatus == OrderStatus.READY) {
-            // Enqueue async dispatch job (never dispatch inside HTTP thread)
             redisTemplate.opsForList().leftPush(DISPATCH_QUEUE_KEY, orderId.toString());
         } else if (nextStatus == OrderStatus.DELIVERED && current.riderId() != null) {
             orderRepository.decrementRiderActiveOrders(current.riderId());
@@ -136,6 +139,24 @@ public class OrderService {
             redisTemplate.convertAndSend("order:events:" + orderId, payload);
         } catch (Exception ignored) {
         }
+    }
+
+    private BigDecimal resolveTotal(CreateOrderRequest req) {
+        BigDecimal total = req.total();
+        if (total == null && req.items() != null && !req.items().isEmpty()) {
+            BigDecimal sum = BigDecimal.ZERO;
+            for (OrderItemInput item : req.items()) {
+                if (item.price() != null) {
+                    int qty = (item.qty() != null && item.qty() > 0) ? item.qty() : 1;
+                    sum = sum.add(item.price().multiply(BigDecimal.valueOf(qty)));
+                }
+            }
+            total = sum;
+        }
+        if (total == null || total.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Order total must be greater than 0");
+        }
+        return total;
     }
 
     private UUID resolveCustomerId(CreateOrderRequest req, AuthPrincipal principal) {

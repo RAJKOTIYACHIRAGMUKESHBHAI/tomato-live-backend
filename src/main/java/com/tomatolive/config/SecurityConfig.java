@@ -46,6 +46,7 @@ public class SecurityConfig {
             )
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(
+                    "/health", "/api/health",
                     "/docs", "/docs/**", "/swagger-ui/**", "/v3/api-docs/**",
                     "/api/eval/**", "/api/payments/webhook", "/error"
                 ).permitAll()

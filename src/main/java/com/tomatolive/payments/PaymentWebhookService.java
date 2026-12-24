@@ -2,8 +2,6 @@ package com.tomatolive.payments;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tomatolive.common.ApiException;
-import com.tomatolive.orders.OrderService;
-import com.tomatolive.orders.OrderStatus;
 import com.tomatolive.payments.WebhookDtos.WebhookPayload;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -15,6 +13,7 @@ import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -23,23 +22,23 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class PaymentWebhookService {
 
-    private static final long MAX_REPLAY_AGE_SECONDS = 300; // 5 minutes
+    private static final long MAX_REPLAY_AGE_SECONDS = 300;
 
     private final String webhookSecret;
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
-    private final OrderService orderService;
+    private final StringRedisTemplate redisTemplate;
 
     public PaymentWebhookService(
         @Value("${app.webhook-secret}") String webhookSecret,
         JdbcTemplate jdbcTemplate,
         ObjectMapper objectMapper,
-        OrderService orderService
+        StringRedisTemplate redisTemplate
     ) {
         this.webhookSecret = webhookSecret;
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
-        this.orderService = orderService;
+        this.redisTemplate = redisTemplate;
     }
 
     @Transactional
@@ -53,11 +52,11 @@ public class PaymentWebhookService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAYLOAD", "Malformed webhook JSON");
         }
 
-        if (payload.id() == null || payload.id().isBlank() || payload.data() == null || payload.data().orderId() == null) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAYLOAD", "Missing id or data.order_id");
+        UUID orderId = payload.resolvedOrderId();
+        if (payload.id() == null || payload.id().isBlank() || orderId == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAYLOAD", "Missing id or order_id");
         }
 
-        // Idempotent event deduplication
         int insertedEvent = jdbcTemplate.update(
             "INSERT INTO webhook_events (provider_event_id) VALUES (?) ON CONFLICT (provider_event_id) DO NOTHING",
             payload.id()
@@ -66,36 +65,36 @@ public class PaymentWebhookService {
             return Map.of("status", "already_processed", "event_id", payload.id());
         }
 
-        if ("payment.succeeded".equals(payload.type())) {
-            UUID orderId = payload.data().orderId();
-            BigDecimal amount = payload.data().amount() != null ? payload.data().amount() : BigDecimal.ZERO;
+        if ("payment.succeeded".equals(payload.type()) || "payment_succeeded".equals(payload.type())) {
+            BigDecimal amount = payload.resolvedAmount();
 
             jdbcTemplate.update(
                 "INSERT INTO payments (id, order_id, amount, status) VALUES (?, ?, ?, ?)",
                 UUID.randomUUID(), orderId, amount, "SUCCEEDED"
             );
 
-            int accepted = jdbcTemplate.update(
-                """
-                UPDATE orders
-                SET paid_at = COALESCE(paid_at, NOW()),
-                    status = CASE WHEN status = 'PLACED' THEN 'ACCEPTED' ELSE status END,
-                    updated_at = NOW()
-                WHERE id = ?
-                """,
+            // Mark order as paid without auto-transitioning PLACED -> ACCEPTED
+            jdbcTemplate.update(
+                "UPDATE orders SET paid_at = COALESCE(paid_at, NOW()), updated_at = NOW() WHERE id = ?",
                 orderId
             );
 
-            if (accepted > 0) {
-                jdbcTemplate.update(
-                    "INSERT INTO order_events (order_id, from_status, to_status, actor_id) VALUES (?, ?, ?, NULL)",
-                    orderId, OrderStatus.PLACED.name(), OrderStatus.ACCEPTED.name()
-                );
-                orderService.publishStatusEvent(orderId, OrderStatus.ACCEPTED.name());
-            }
+            publishPaymentEvent(orderId);
         }
 
         return Map.of("status", "processed", "event_id", payload.id());
+    }
+
+    private void publishPaymentEvent(UUID orderId) {
+        try {
+            String msg = objectMapper.writeValueAsString(Map.of(
+                "type", "payment_succeeded",
+                "order_id", orderId.toString(),
+                "updated_at", Instant.now().toString()
+            ));
+            redisTemplate.convertAndSend("order:events:" + orderId, msg);
+        } catch (Exception ignored) {
+        }
     }
 
     private void verifySignatureAndTimestamp(String signatureHeader, String rawBody) {
