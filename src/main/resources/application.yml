@@ -1,0 +1,28 @@
+server:
+  port: ${PORT:8080}
+
+spring:
+  datasource:
+    url: ${TOMATO_DB_URL:jdbc:postgresql://127.0.0.1:5439/tomatolive}
+    username: ${TOMATO_DB_USER:tomato}
+    password: ${TOMATO_DB_PASSWORD:secret}
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+  flyway:
+    enabled: true
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+
+springdoc:
+  swagger-ui:
+    path: /docs
+
+app:
+  eval-hooks-enabled: ${ENABLE_EVAL_HOOKS:true}
+  webhook-secret: ${PAYMENT_WEBHOOK_SECRET:whsec_aiopen_r2_test}
+  jwt-secret: ${JWT_SECRET:tomato-live-super-secret-jwt-key-minimum-32-chars-2026}
