@@ -3,6 +3,7 @@ package com.tomatolive.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tomatolive.auth.JwtAuthFilter;
 import com.tomatolive.common.ApiError;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -45,6 +46,7 @@ public class SecurityConfig {
                 })
             )
             .authorizeHttpRequests(auth -> auth
+                .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
                 .requestMatchers(
                     "/health", "/api/health",
                     "/docs", "/docs/**", "/swagger-ui/**", "/v3/api-docs/**",
