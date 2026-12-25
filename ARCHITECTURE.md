@@ -1,7 +1,5 @@
 # Tomato Live Architecture
 
-This document describes the implementation in this repository. Runtime behavior and database details below are based on the Java source, `application.yml`, `V1__init.sql`, and `Dockerfile`; where the README differed from the code, the README has been brought into alignment.
-
 ## 1. System Overview & Tech Stack
 
 Tomato Live is a food-delivery backend covering order creation and state changes, rider dispatch, payment webhook intake, live delivery tracking, and order-support diagnostics. The service is a single Spring Boot application; PostgreSQL is the durable system of record, while Redis provides short-lived location/heartbeat data, the dispatch work list, and transient live-event fan-out.
@@ -24,7 +22,7 @@ Tomato Live is a food-delivery backend covering order creation and state changes
 3. The scheduled dispatch worker drains the queue. It finds nearby riders in the Redis GEO index within 25 km, then filters candidates against PostgreSQL online/capacity state and riders already offered that order. It creates a 30-second offer in PostgreSQL.
 4. A rider accepts an offer through the rider API. A PostgreSQL transaction claims the READY order, accepts the offer, reserves rider capacity, records the assignment, and expires competing offers. Delivery status changes later release the rider's active-order count when the order reaches `DELIVERED`.
 5. Rider pings update Redis GEO/heartbeat state and publish location events for that rider's active orders. Status transitions and successful payment webhooks also publish to each order's Redis Pub/Sub channel.
-6. Authorized clients open `GET /api/orders/{id}/track`. The service sends an initial database snapshot, listens to the order's Redis channel, and streams updates with a calculated ETA over Server-Sent Events (SSE).
+6. Authorized clients open `GET /api/orders/id/track`. The service sends an initial database snapshot, listens to the order's Redis channel, and streams updates with a calculated ETA over Server-Sent Events (SSE).
 7. `POST /api/support/ask` checks the caller's association with the order and gathers order status, timeline, rider location, and payment facts from PostgreSQL/Redis. It classifies likely delay reasons from those facts and optionally asks Gemini to phrase an answer constrained by that context.
 
 ## 2. Package & Module Breakdown
@@ -33,23 +31,23 @@ All application packages are under `com.tomatolive`. Endpoints are listed as imp
 
 | Package | Core classes | Responsibility | Exposed endpoints |
 | --- | --- | --- | --- |
-| `com.tomatolive` | `TomatoLiveApplication` | Starts Spring Boot and enables scheduled jobs. | — |
+| `com.tomatolive` | `TomatoLiveApplication` | Starts Spring Boot and enables scheduled jobs. | ??? |
 | `com.tomatolive.auth` | `AuthPrincipal`, `JwtAuthFilter`, `JwtService`, `Role` | Parses and validates bearer JWTs, creates the authenticated actor/role, and supports a `token` query parameter for browser EventSource clients. | No auth-issuance controller. Eval actor seeding can return test JWTs. |
 | `com.tomatolive.common` | `ApiError`, `ApiException`, `GlobalExceptionHandler`, `HealthController` | Shared API error envelope/exception mapping and health response. | `GET /health`, `GET /api/health` (public). |
 | `com.tomatolive.config` | `OpenApiConfig`, `RedisConfig`, `SecurityConfig` | OpenAPI bearer-auth metadata, Redis message-listener container, stateless HTTP security and endpoint permits. | Swagger UI: `/docs`; OpenAPI: `/v3/api-docs/**`. |
 | `com.tomatolive.dispatch` | `DispatchRepository`, `DispatchService`, `DispatchWorker` | PostgreSQL offer/assignment operations and atomic acceptance; nearby rider selection; scheduled dispatch, expiry, and retry processing. | No direct controller. Rider offer endpoints are in `riders`. |
 | `com.tomatolive.eval` | `EvalController`, `EvalDtos`, `EvalService` | Optional development/evaluation fixture creation for riders, restaurants, customers, and role JWTs. | `POST /api/eval/actors` (public when enabled; enabled by default via configuration). |
-| `com.tomatolive.orders` | `OrderController`, `OrderDtos`, `OrderRepository`, `OrderService`, `OrderStatus` | Idempotent order creation, order retrieval, role-aware status transitions, event history, and READY-order queueing. | `POST /api/orders`; `GET /api/orders/{id}`; `POST /api/orders/{id}/status`. |
+| `com.tomatolive.orders` | `OrderController`, `OrderDtos`, `OrderRepository`, `OrderService`, `OrderStatus` | Idempotent order creation, order retrieval, role-aware status transitions, event history, and READY-order queueing. | `POST /api/orders`; `GET /api/orders/id`; `POST /api/orders/id/status`. |
 | `com.tomatolive.payments` | `PaymentWebhookController`, `PaymentWebhookService`, `WebhookDtos` | Validates signed provider webhooks, deduplicates provider event IDs, records successful payments, and publishes payment events. | `POST /api/payments/webhook` (public at HTTP security layer; requires valid signature). |
-| `com.tomatolive.riders` | `RiderController`, `RiderDtos`, `RiderLocationService`, `RiderRepository` | Rider location/heartbeat updates, silent-rider offline handling, and rider offer listing/acceptance. | `POST /api/riders/{id}/location`; `GET /api/riders/{id}/offers`; `POST /api/riders/{id}/offers/{offerId}/accept`. |
+| `com.tomatolive.riders` | `RiderController`, `RiderDtos`, `RiderLocationService`, `RiderRepository` | Rider location/heartbeat updates, silent-rider offline handling, and rider offer listing/acceptance. | `POST /api/riders/id/location`; `GET /api/riders/id/offers`; `POST /api/riders/id/offers/{offerId}/accept`. |
 | `com.tomatolive.support` | `AiSupportService`, `SupportController`, `SupportDtos`, `SupportTools` | Ownership-checked support requests, deterministic database/Redis diagnostics and delay classification, optional Gemini answer generation, deterministic fallback. | `POST /api/support/ask`. |
-| `com.tomatolive.tracking` | `EtaCalculator`, `TrackingController`, `TrackingService` | Haversine-based ETA, order snapshot/access checks, Redis Pub/Sub subscriptions, SSE updates, and emitter cleanup/heartbeats. | `GET /api/orders/{id}/track` (`text/event-stream`). |
+| `com.tomatolive.tracking` | `EtaCalculator`, `TrackingController`, `TrackingService` | Haversine-based ETA, order snapshot/access checks, Redis Pub/Sub subscriptions, SSE updates, and emitter cleanup/heartbeats. | `GET /api/orders/id/track` (`text/event-stream`). |
 
 The order status state machine is `PLACED -> ACCEPTED -> READY -> PICKED_UP -> DELIVERED`, with cancellation permitted from `PLACED` or `ACCEPTED`. The service checks transitions and actor roles; the migration stores status values as strings and does not add a database status constraint.
 
 ### Authentication and API access
 
-`SecurityConfig` is stateless and disables CSRF. `/health`, `/api/health`, documentation paths, `/api/eval/**`, `/api/payments/webhook`, and `/error` are HTTP-permitted without bearer authentication. Eval seeding is additionally conditional on `app.eval-hooks-enabled`. All other request dispatches require authentication; ownership and role restrictions are applied in services.
+`SecurityConfig` is stateless and disables CSRF. Anonymous HTTP access is permitted for `GET /`, `GET /index.html`, `GET /favicon.ico`, `/health`, `/api/health`, documentation paths, `/api/eval/**`, `/api/payments/webhook`, and `/error`. Eval seeding is additionally conditional on `app.eval-hooks-enabled`. All other request dispatches require authentication; ownership and role restrictions are applied in services. Transitioning an order from `PLACED` to `ACCEPTED` requires `orders.paid_at IS NOT NULL`; otherwise the service returns `409 Conflict` with code `PAYMENT_REQUIRED`.
 
 JWTs contain the actor UUID as subject and a role claim, are signed using `JWT_SECRET`-backed configuration, and expire after 24 hours. There is no login/token endpoint in the application. For SSE, the filter accepts a `token` query parameter because native browser EventSource cannot set an Authorization header. `DispatcherType.ASYNC` and `DispatcherType.ERROR` are permitted to allow the async SSE lifecycle after the initial authenticated/authorized request.
 
@@ -88,18 +86,22 @@ Flyway applies `src/main/resources/db/migration/V1__init.sql`. Hibernate schema 
 
 | Key/channel | Redis type | Read/write behavior and expiration |
 | --- | --- | --- |
-| `riders:online` | GEO sorted-set index | The requested/documented name `riders:geo` is not used by this code: the actual constant is `EvalService.RIDERS_GEO_KEY = "riders:online"`. Rider pings and eval seeding `GEOADD` member IDs at `(longitude, latitude)`; dispatch performs ascending-distance radius lookup within 25 km. Tracking/support read positions, and the silent-rider sweeper removes an offline rider from this GEO index. There is no key-level TTL. |
-| `rider:{id}:seen` | String | Heartbeat value is the current epoch-second string with a 60-second TTL, refreshed by rider location pings and eval seeding. A scheduled sweep every 10 seconds checks database-online riders; if the key is absent, it marks the rider offline in PostgreSQL and removes that member from `riders:online`. |
+| `riders:online` | GEO sorted-set index | `EvalService.RIDERS_GEO_KEY` is `riders:online`. Rider pings and eval seeding `GEOADD` member IDs at `(longitude, latitude)`; dispatch performs ascending-distance radius lookup within 25 km. Tracking/support read positions, and the silent-rider sweeper removes an offline rider from this GEO index. There is no key-level TTL. |
+| `rider:id:seen` | String | Heartbeat value is the current epoch-second string with a 60-second TTL, refreshed by rider location pings and eval seeding. A scheduled sweep every 10 seconds checks database-online riders; if the key is absent, it marks the rider offline in PostgreSQL and removes that member from `riders:online`. |
 | `dispatch:queue` | List | READY order IDs are `LPUSH`ed; worker uses `RPOP`, giving FIFO behavior. A scheduled worker drains it every 200 ms. Every second, expiry/recovery processing requeues expired-offer orders and READY/unassigned orders with no live offer. Redis list entries have no TTL; the recovery query provides a database-backed repair path if an entry was lost. |
-| `order:events:{orderId}` | Pub/Sub channel (not a stored key) | Status, rider-location, and payment notifications are published for the order. The tracking service subscribes while local SSE emitters exist and removes its subscription when the last emitter closes. Pub/Sub messages are transient and are not replayed to later subscribers. |
+| `order:events:orderId` | Pub/Sub channel (not a stored key) | Status, rider-location, and payment notifications are published for the order. The tracking service subscribes while local SSE emitters exist and removes its subscription when the last emitter closes. Pub/Sub messages are transient and are not replayed to later subscribers. |
 
-The implementation does not use a channel or GEO key named `order:events:{orderId}` as persistent storage, nor does it configure retention for Pub/Sub messages. It is an ephemeral channel name.
+Redis Pub/Sub messages are transient and are not retained or replayed.
 
 ## 5. Concurrency, Idempotency & Security Guarantees
 
 ### Order idempotency
 
 `POST /api/orders` requires a non-blank `Idempotency-Key`. The value is trimmed and inserted into `orders.idempotency_key`, which has a global unique constraint. `OrderRepository.insertOrderIfAbsent` uses `ON CONFLICT (idempotency_key) DO NOTHING`; a successful insert creates the initial event, while a conflict looks up and returns the already stored order (HTTP 200 rather than 201). The key, not a hash of the request body, defines idempotency: a retry with a different body but the same key still resolves to the original order.
+
+### Paid-before-accept rule
+
+The `PLACED -> ACCEPTED` transition is allowed only when `orders.paid_at IS NOT NULL`. If `paid_at` is null, `OrderService` rejects the transition with `409 Conflict`, code `PAYMENT_REQUIRED`, and message `Order cannot be accepted before payment succeeds`.
 
 ### Atomic rider dispatch acceptance
 
@@ -128,7 +130,7 @@ SSE's initial request still requires a valid JWT and order association. Browser 
 
 ### Tracking and ETA
 
-`TrackingService.subscribe` loads an order/restaurant/rider snapshot from PostgreSQL and checks that the caller is its customer, restaurant, assigned rider, or an admin. It creates an unbounded-timeout `SseEmitter`, registers a Redis listener for `order:events:{orderId}`, and immediately sends a `snapshot` event containing order/status/rider/ETA data. Rider coordinates prefer the Redis GEO location, then fall back to the rider's PostgreSQL coordinates. SSE comments are sent as keepalives every 15 seconds; emitter callbacks and send failures remove emitters and eventually remove the Redis listener.
+`TrackingService.subscribe` loads an order/restaurant/rider snapshot from PostgreSQL and checks that the caller is its customer, restaurant, assigned rider, or an admin. It creates an unbounded-timeout `SseEmitter`, registers a Redis listener for `order:events:orderId`, and immediately sends a `snapshot` event containing order/status/rider/ETA data. Rider coordinates prefer the Redis GEO location, then fall back to the rider's PostgreSQL coordinates. SSE comments are sent as keepalives every 15 seconds; emitter callbacks and send failures remove emitters and eventually remove the Redis listener.
 
 On Pub/Sub updates, the service uses the payload's `type` as the SSE event name (`status`, `rider_location`, or `payment_succeeded`), reloads current order state, and enriches the event with ETA and current status where available. Rider location events are emitted only for orders in `ACCEPTED`, `READY`, or `PICKED_UP` status for that rider. Redis Pub/Sub is live-only, so the initial database snapshot is the state recovery point for a newly connected client; it is not an event-log replay.
 
@@ -200,34 +202,34 @@ The Maven wrapper commands can be run on Windows as `.\mvnw.cmd spring-boot:run`
 
 ```mermaid
 flowchart LR
-    Customer[Customer] -->|Create order + Idempotency-Key| API[Tomato Live API]
-    API -->|PLACED order and events| DB[(PostgreSQL<br/>ACID transactions)]
+    Customer[Customer] -->|"Create order + Idempotency-Key"| API[Tomato Live API]
+    API -->|"PLACED order and events"| DB[(PostgreSQL<br/>ACID transactions)]
 
-    Payment[Payment HMAC Webhook] -->|Signed payment.succeeded| API
-    API -->|Payment record and paid_at| DB
+    Payment[Payment HMAC Webhook] -->|"Signed payment.succeeded"| API
+    API -->|"Payment record and paid_at"| DB
 
-    Restaurant[Restaurant] -->|ACCEPTED then READY| API
-    API -->|LPUSH READY order| Queue[(Redis<br/>dispatch:queue)]
+    Restaurant[Restaurant] -->|"ACCEPTED then READY"| API
+    API -->|"LPUSH READY order"| Queue[(Redis<br/>dispatch:queue)]
     Queue --> Worker[DispatchWorker]
-    Worker -->|Find nearby eligible riders| Geo[(Redis<br/>riders:online GEO<br/>rider:{id}:seen 60s TTL)]
-    Worker -->|Read offers, capacity, order state| DB
-    Worker -->|Persist 30s offer| DB
+    Worker -->|"Find nearby eligible riders"| Geo[("Redis<br/>riders:online GEO<br/>rider:id:seen 60s TTL")]
+    Worker -->|"Read offers, capacity, order state"| DB
+    Worker -->|"Persist 30s offer"| DB
 
-    Rider[Rider: control-center 5s simulated GPS pings] -->|Location and heartbeat| Geo
-    Rider -->|List/accept offer| API
-    API -->|Parent order row lock first;<br/>conditional offer and capacity updates| DB
-    DB -->|UNIQUE assignments.order_id<br/>one assignment per order| API
+    Rider -->|"Location and heartbeat"| Geo
+    Rider -->|"GET /api/riders/:id/offers; POST /api/riders/:id/offers/:offerId/accept"| API
+    API -->|"Parent order row lock first;<br/>conditional offer and capacity updates"| DB
+    DB -->|"UNIQUE assignments.order_id<br/>one assignment per order"| API
 
-    DB -->|Order snapshot and status| Tracking[TrackingService]
-    Geo -->|Rider coordinates| Tracking
-    API -->|Publish status/payment events| Events[(Redis<br/>order:events:{id} Pub/Sub)]
-    Geo -->|Publish rider updates| Events
+    DB -->|"Order snapshot and status"| Tracking[TrackingService]
+    Geo -->|"Rider coordinates"| Tracking
+    API -->|"Publish status/payment events"| Events[(Redis<br/>order:events:id Pub/Sub)]
+    Geo -->|"Publish rider updates"| Events
     Events --> Tracking
-    Tracking -->|SSE snapshot and live updates| Customer
+    Tracking -->|"SSE snapshot and live updates"| Customer
 
-    Customer -->|Support question| API
-    API -->|Grounded order, timeline,<br/>rider, payment tools| Support[AiSupportService]
+    Customer -->|"Support question"| API
+    API -->|"Grounded order, timeline,<br/>rider, payment tools"| Support[AiSupportService]
     Support --> DB
     Support --> Geo
-    Support -->|Grounded answer / deterministic fallback| Customer
+    Support -->|"Grounded answer / deterministic fallback"| Customer
 ```
