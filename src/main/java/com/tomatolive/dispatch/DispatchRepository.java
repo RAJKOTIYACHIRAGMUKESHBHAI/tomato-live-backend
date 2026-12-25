@@ -118,31 +118,49 @@ public class DispatchRepository {
 
     @Transactional
     public AcceptOfferResponse acceptOfferAtomically(UUID riderId, UUID offerId) {
-        List<UUID> matchedOrderIds = jdbcTemplate.queryForList(
-            """
-            UPDATE offers
-            SET status = 'ACCEPTED'
-            WHERE id = ? AND rider_id = ? AND status = 'PENDING' AND expires_at > NOW()
-            RETURNING order_id
-            """,
-            UUID.class,
+        // 1. Lock-free lookup of offer metadata and target order_id
+        var offerRows = jdbcTemplate.queryForList(
+            "SELECT order_id, rider_id, status, expires_at FROM offers WHERE id = ?",
+            offerId
+        );
+        if (offerRows.isEmpty()) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "OFFER_NOT_FOUND", "Offer not found");
+        }
+        Map<String, Object> offer = offerRows.get(0);
+        UUID ownerId = (UUID) offer.get("rider_id");
+        if (!ownerId.equals(riderId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "Offer belongs to another rider");
+        }
+        String currentOfferStatus = (String) offer.get("status");
+        Timestamp expiresAt = (Timestamp) offer.get("expires_at");
+        if ("EXPIRED".equals(currentOfferStatus) || (expiresAt != null && !expiresAt.toInstant().isAfter(Instant.now()))) {
+            throw new ApiException(HttpStatus.CONFLICT, "OFFER_EXPIRED", "Offer has expired");
+        }
+        if (!"PENDING".equals(currentOfferStatus)) {
+            throw new ApiException(HttpStatus.CONFLICT, "OFFER_UNAVAILABLE", "Offer is no longer pending");
+        }
+
+        UUID orderId = (UUID) offer.get("order_id");
+
+        // 2. Acquire parent order row lock FIRST to guarantee deadlock-free serialization
+        int orderClaimed = jdbcTemplate.update(
+            "UPDATE orders SET rider_id = ?, updated_at = NOW() WHERE id = ? AND status = 'READY' AND rider_id IS NULL",
+            riderId, orderId
+        );
+        if (orderClaimed == 0) {
+            throw new ApiException(HttpStatus.CONFLICT, "ORDER_ALREADY_ASSIGNED", "Order was already assigned or is not READY");
+        }
+
+        // 3. Re-verify offer under parent order lock and mark ACCEPTED
+        int offerUpdated = jdbcTemplate.update(
+            "UPDATE offers SET status = 'ACCEPTED' WHERE id = ? AND rider_id = ? AND status = 'PENDING' AND expires_at > NOW()",
             offerId, riderId
         );
-
-        if (matchedOrderIds.isEmpty()) {
+        if (offerUpdated == 0) {
             throw diagnoseOfferFailure(riderId, offerId);
         }
 
-        UUID orderId = matchedOrderIds.get(0);
-
-        int assignedRows = jdbcTemplate.update(
-            "INSERT INTO assignments (id, order_id, rider_id) VALUES (?, ?, ?) ON CONFLICT (order_id) DO NOTHING",
-            UUID.randomUUID(), orderId, riderId
-        );
-        if (assignedRows == 0) {
-            throw new ApiException(HttpStatus.CONFLICT, "ORDER_ALREADY_ASSIGNED", "Order was already assigned to another rider");
-        }
-
+        // 4. Atomically reserve rider capacity (rolls back order claim on 409)
         int riderRows = jdbcTemplate.update(
             "UPDATE riders SET active_order_count = active_order_count + 1 WHERE id = ? AND active_order_count < capacity",
             riderId
@@ -151,13 +169,11 @@ public class DispatchRepository {
             throw new ApiException(HttpStatus.CONFLICT, "RIDER_AT_CAPACITY", "Rider has reached maximum order capacity");
         }
 
-        int orderRows = jdbcTemplate.update(
-            "UPDATE orders SET rider_id = ?, updated_at = NOW() WHERE id = ? AND rider_id IS NULL",
-            riderId, orderId
+        // 5. Record canonical assignment and expire competing offers
+        jdbcTemplate.update(
+            "INSERT INTO assignments (id, order_id, rider_id) VALUES (?, ?, ?)",
+            UUID.randomUUID(), orderId, riderId
         );
-        if (orderRows == 0) {
-            throw new ApiException(HttpStatus.CONFLICT, "ORDER_ALREADY_ASSIGNED", "Order already has a rider");
-        }
 
         jdbcTemplate.update(
             "UPDATE offers SET status = 'EXPIRED' WHERE order_id = ? AND id <> ? AND status = 'PENDING'",
