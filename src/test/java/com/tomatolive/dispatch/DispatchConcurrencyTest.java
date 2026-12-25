@@ -37,8 +37,8 @@ class DispatchConcurrencyTest {
             restaurantId, "Race Kitchen", 21.1702, 72.8311);
         jdbcTemplate.update(
             """
-            INSERT INTO orders (id, customer_id, restaurant_id, status, total, delivery_lat, delivery_lng, idempotency_key)
-            VALUES (?, ?, ?, 'ACCEPTED', ?, ?, ?, ?)
+            INSERT INTO orders (id, customer_id, restaurant_id, status, total, delivery_lat, delivery_lng, idempotency_key, paid_at)
+            VALUES (?, ?, ?, 'ACCEPTED', ?, ?, ?, ?, NOW())
             """,
             orderId, customerId, restaurantId, new BigDecimal("250.00"), 21.1802, 72.8411, "race-key-" + orderId
         );

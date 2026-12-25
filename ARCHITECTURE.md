@@ -195,3 +195,39 @@ docker compose up -d
 ```
 
 The Maven wrapper commands can be run on Windows as `.\mvnw.cmd spring-boot:run` and `.\mvnw.cmd test`. The Docker image is built from the root with `docker build -t tomato-live-backend .`; it uses the `PORT` variable for its runtime port and requires external database and Redis configuration.
+
+## 8. System & Concurrency Diagram
+
+```mermaid
+flowchart LR
+    Customer[Customer] -->|Create order + Idempotency-Key| API[Tomato Live API]
+    API -->|PLACED order and events| DB[(PostgreSQL<br/>ACID transactions)]
+
+    Payment[Payment HMAC Webhook] -->|Signed payment.succeeded| API
+    API -->|Payment record and paid_at| DB
+
+    Restaurant[Restaurant] -->|ACCEPTED then READY| API
+    API -->|LPUSH READY order| Queue[(Redis<br/>dispatch:queue)]
+    Queue --> Worker[DispatchWorker]
+    Worker -->|Find nearby eligible riders| Geo[(Redis<br/>riders:online GEO<br/>rider:{id}:seen 60s TTL)]
+    Worker -->|Read offers, capacity, order state| DB
+    Worker -->|Persist 30s offer| DB
+
+    Rider[Rider: control-center 5s simulated GPS pings] -->|Location and heartbeat| Geo
+    Rider -->|List/accept offer| API
+    API -->|Parent order row lock first;<br/>conditional offer and capacity updates| DB
+    DB -->|UNIQUE assignments.order_id<br/>one assignment per order| API
+
+    DB -->|Order snapshot and status| Tracking[TrackingService]
+    Geo -->|Rider coordinates| Tracking
+    API -->|Publish status/payment events| Events[(Redis<br/>order:events:{id} Pub/Sub)]
+    Geo -->|Publish rider updates| Events
+    Events --> Tracking
+    Tracking -->|SSE snapshot and live updates| Customer
+
+    Customer -->|Support question| API
+    API -->|Grounded order, timeline,<br/>rider, payment tools| Support[AiSupportService]
+    Support --> DB
+    Support --> Geo
+    Support -->|Grounded answer / deterministic fallback| Customer
+```

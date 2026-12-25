@@ -101,7 +101,9 @@ public class OrderService {
             );
         }
 
-        if (nextStatus == OrderStatus.ACCEPTED && current.paidAt() == null) {
+        if (currentStatus == OrderStatus.PLACED
+            && nextStatus == OrderStatus.ACCEPTED
+            && current.paidAt() == null) {
             throw new ApiException(
                 HttpStatus.CONFLICT,
                 "PAYMENT_REQUIRED",

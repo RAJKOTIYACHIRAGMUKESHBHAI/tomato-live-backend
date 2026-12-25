@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Tomato Live | Control Center</title>
+  <style>
+    :root {
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #17251f;
+      background: #f3f6f2;
+      font-synthesis: none;
+      --green: #176b4d;
+      --green-dark: #104c38;
+      --border: #dce5dc;
+      --muted: #62736a;
+      --white: #fff;
+      --red: #a53d32;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; }
+    header {
+      padding: 28px max(22px, calc((100vw - 1180px) / 2));
+      color: white;
+      background: linear-gradient(120deg, #123f31, #1d7653);
+    }
+    header .eyebrow { margin: 0 0 7px; color: #b7e5c9; font-size: .75rem; font-weight: 750; letter-spacing: .13em; text-transform: uppercase; }
+    h1 { margin: 0; font-size: clamp(1.7rem, 3vw, 2.45rem); letter-spacing: -.035em; }
+    header p { max-width: 760px; margin: 9px 0 0; color: #e1eee6; line-height: 1.55; }
+    main { width: min(1180px, calc(100% - 32px)); margin: 24px auto 50px; }
+    .notice {
+      margin-bottom: 18px; padding: 12px 15px; border: 1px solid #e8d9a8;
+      border-radius: 10px; background: #fff9e8; color: #66551f; font-size: .9rem; line-height: 1.5;
+    }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    section {
+      min-width: 0; padding: 19px; border: 1px solid var(--border);
+      border-radius: 14px; background: var(--white); box-shadow: 0 5px 18px #18352a0a;
+    }
+    section.wide { grid-column: 1 / -1; }
+    h2 { margin: 0 0 5px; font-size: 1.05rem; }
+    .sub { margin: 0 0 16px; color: var(--muted); font-size: .87rem; line-height: 1.45; }
+    .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+    label { display: grid; gap: 5px; color: #43554a; font-size: .8rem; font-weight: 650; }
+    input, select, textarea {
+      width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #ccd9ce;
+      border-radius: 8px; color: #17251f; background: white; font: inherit; font-size: .9rem;
+    }
+    input:focus, select:focus, textarea:focus { outline: 3px solid #176b4d26; border-color: var(--green); }
+    textarea { min-height: 74px; resize: vertical; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
+    button {
+      padding: 9px 13px; border: 1px solid var(--green); border-radius: 8px;
+      color: white; background: var(--green); font: inherit; font-size: .87rem; font-weight: 700;
+      cursor: pointer;
+    }
+    button:hover { background: var(--green-dark); }
+    button.secondary { color: var(--green-dark); background: white; }
+    button.secondary:hover { background: #edf5ef; }
+    button.danger { border-color: #b7463b; background: #b7463b; }
+    button:disabled { opacity: .55; cursor: wait; }
+    .inline { display: flex; align-items: end; gap: 9px; }
+    .inline > label { flex: 1; }
+    .status { min-height: 20px; margin-top: 10px; color: var(--muted); font-size: .82rem; }
+    .status.error { color: var(--red); }
+    .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; background: #e6f4ea; color: #176b4d; font-size: .75rem; font-weight: 750; }
+    .offers { display: grid; gap: 8px; margin-top: 12px; }
+    .offer { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px; border: 1px solid var(--border); border-radius: 8px; font-size: .83rem; }
+    .offer code { overflow-wrap: anywhere; }
+    .stream, .log {
+      max-height: 240px; overflow: auto; margin: 10px 0 0; padding: 11px;
+      border-radius: 9px; background: #14251e; color: #cce8d4; font: .78rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+      white-space: pre-wrap; overflow-wrap: anywhere;
+    }
+    .stream:empty::before { content: "Events will appear here."; color: #91aa98; }
+    .log:empty::before { content: "API activity will appear here."; color: #91aa98; }
+    .meta { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; }
+    @media (max-width: 760px) {
+      .grid { grid-template-columns: 1fr; }
+      section.wide { grid-column: auto; }
+      .fields { grid-template-columns: 1fr; }
+      header { padding: 23px 20px; }
+      main { width: min(100% - 22px, 600px); margin-top: 14px; }
+      section { padding: 15px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <p class="eyebrow">Tomato Live · Local evaluator</p>
+    <h1>Live Control Center</h1>
+    <p>Seed test actors, move an order through payment and dispatch, inspect the live tracking stream, and ask grounded support questions.</p>
+  </header>
+  <main>
+    <div class="notice"><strong>Local demo only.</strong> Seeded JWTs are kept in this browser's local storage. The webhook secret field is used by browser Web Crypto to sign the raw request body; do not use development secrets or this dashboard for production credentials.</div>
+    <div class="grid">
+      <section>
+        <h2>1 · Seed actors</h2>
+        <p class="sub">Calls the public evaluation endpoint and saves returned rider, restaurant, and customer tokens locally.</p>
+        <div class="fields">
+          <label>Riders<input id="seedRiders" type="number" min="0" value="3"></label>
+          <label>Restaurants<input id="seedRestaurants" type="number" min="0" value="1"></label>
+          <label>Customers<input id="seedCustomers" type="number" min="0" value="1"></label>
+          <label>Rider capacity<input id="seedCapacity" type="number" min="1" value="2"></label>
+          <label>Center latitude<input id="nearLat" type="number" step="any" value="21.1702"></label>
+          <label>Center longitude<input id="nearLng" type="number" step="any" value="72.8311"></label>
+        </div>
+        <div class="actions"><button id="seedButton">Seed actors & save tokens</button></div>
+        <div class="meta" id="actorCounts"></div>
+        <div class="status" id="seedStatus" role="status"></div>
+      </section>
+
+      <section>
+        <h2>2 · Create order & confirm payment</h2>
+        <p class="sub">Creates an idempotent order as the selected customer, then signs a successful-payment webhook with HMAC-SHA256.</p>
+        <div class="fields">
+          <label>Customer token<select id="customerSelect"></select></label>
+          <label>Restaurant<select id="restaurantSelect"></select></label>
+          <label>Order total<input id="orderTotal" type="number" min="0.01" step="0.01" value="250.00"></label>
+          <label>Idempotency-Key<input id="idempotencyKey"></label>
+          <label>Delivery latitude<input id="deliveryLat" type="number" step="any" value="21.1802"></label>
+          <label>Delivery longitude<input id="deliveryLng" type="number" step="any" value="72.8411"></label>
+          <label class="wide">Webhook secret<input id="webhookSecret" type="password" value="whsec_aiopen_r2_test" autocomplete="off"></label>
+        </div>
+        <div class="actions">
+          <button id="newKeyButton" class="secondary">New idempotency key</button>
+          <button id="createOrderButton">Create order</button>
+          <button id="payButton" class="secondary" disabled>Sign & send payment webhook</button>
+        </div>
+        <div class="meta" id="orderMeta"></div>
+        <div class="status" id="orderStatus" role="status"></div>
+      </section>
+
+      <section>
+        <h2>3 · Restaurant transitions</h2>
+        <p class="sub">Moves the current paid order through ACCEPTED and READY using the selected restaurant JWT.</p>
+        <div class="fields">
+          <label>Restaurant token<select id="restaurantActorSelect"></select></label>
+          <label>Current order ID<input id="currentOrderId" readonly placeholder="Create an order first"></label>
+        </div>
+        <div class="actions">
+          <button id="acceptedButton" class="secondary">Set ACCEPTED</button>
+          <button id="readyButton">Set READY</button>
+        </div>
+        <div class="status" id="restaurantStatus" role="status"></div>
+      </section>
+
+      <section>
+        <h2>4 · Rider GPS & offers</h2>
+        <p class="sub">Send a simulated location ping or repeat it every five seconds, then list and accept active offers.</p>
+        <div class="fields">
+          <label>Rider token<select id="riderSelect"></select></label>
+          <label>GPS latitude<input id="riderLat" type="number" step="any" value="21.1705"></label>
+          <label>GPS longitude<input id="riderLng" type="number" step="any" value="72.8315"></label>
+        </div>
+        <div class="actions">
+          <button id="pingButton" class="secondary">Ping location</button>
+          <button id="autoPingButton" class="secondary">Start 5s GPS pings</button>
+          <button id="offersButton">Refresh offers</button>
+        </div>
+        <div class="offers" id="offersList"></div>
+        <div class="status" id="riderStatus" role="status"></div>
+      </section>
+
+      <section>
+        <h2>5 · Live SSE tracking</h2>
+        <p class="sub">Connects with the selected customer's JWT through the EventSource-compatible `?token=` parameter.</p>
+        <div class="actions">
+          <button id="connectButton">Connect to tracking</button>
+          <button id="disconnectButton" class="secondary">Disconnect</button>
+        </div>
+        <pre class="stream" id="stream" aria-live="polite"></pre>
+        <div class="status" id="sseStatus" role="status"></div>
+      </section>
+
+      <section>
+        <h2>6 · Grounded AI support</h2>
+        <p class="sub">Queries the order's database/Redis diagnostic tools before optional Gemini phrasing.</p>
+        <label>Question<textarea id="supportQuestion">Where is my order and what is the estimated delivery time?</textarea></label>
+        <div class="actions"><button id="supportButton">Ask about current order</button></div>
+        <pre class="stream" id="supportResult" aria-live="polite"></pre>
+        <div class="status" id="supportStatus" role="status"></div>
+      </section>
+
+      <section class="wide">
+        <h2>Activity log</h2>
+        <p class="sub">Request summaries and API errors for this browser session.</p>
+        <pre class="log" id="activityLog" aria-live="polite"></pre>
+      </section>
+    </div>
+  </main>
+  <script>
+    (() => {
+      "use strict";
+      const ACTORS_KEY = "tomato-live.actors";
+      const ORDER_KEY = "tomato-live.currentOrder";
+      let eventSource = null;
+      let pingTimer = null;
+      let currentOrder = readStored(ORDER_KEY, null);
+      let actors = readStored(ACTORS_KEY, { riders: [], restaurants: [], customers: [] });
+
+      const $ = (id) => document.getElementById(id);
+      const say = (id, message, error = false) => {
+        const node = $(id);
+        node.textContent = message;
+        node.classList.toggle("error", error);
+      };
+      function readStored(key, fallback) {
+        try {
+          const value = localStorage.getItem(key);
+          return value ? JSON.parse(value) : fallback;
+        } catch {
+          return fallback;
+        }
+      }
+      function log(message, data) {
+        const line = new Date().toLocaleTimeString() + "  " + message +
+          (data === undefined ? "" : "\n" + JSON.stringify(data));
+        $("activityLog").textContent = (line + "\n\n" + $("activityLog").textContent).slice(0, 16000);
+      }
+      function tokenFor(selectId) {
+        const [role, index] = $(selectId).value.split(":");
+        const list = actors[role] || [];
+        return list[Number(index)];
+      }
+      function renderSelect(selectId, role, label) {
+        const select = $(selectId);
+        const old = select.value;
+        select.replaceChildren();
+        (actors[role] || []).forEach((actor, index) => {
+          const option = new Option(label(actor, index), role + ":" + index);
+          select.add(option);
+        });
+        if (old && [...select.options].some(option => option.value === old)) select.value = old;
+        if (!select.options.length) {
+          const option = new Option("Seed " + role + " first", "");
+          select.add(option);
+        }
+      }
+      function renderActors() {
+        renderSelect("customerSelect", "customers", (a, i) => "Customer " + (i + 1) + " · " + a.id);
+        renderSelect("restaurantSelect", "restaurants", (a, i) => "Restaurant " + (i + 1) + " · " + a.id);
+        renderSelect("restaurantActorSelect", "restaurants", (a, i) => "Restaurant " + (i + 1) + " · " + a.id);
+        renderSelect("riderSelect", "riders", (a, i) => "Rider " + (i + 1) + " · " + a.id);
+        $("actorCounts").innerHTML =
+          '<span class="badge">' + actors.customers.length + ' customers</span>' +
+          '<span class="badge">' + actors.restaurants.length + ' restaurants</span>' +
+          '<span class="badge">' + actors.riders.length + ' riders</span>';
+      }
+      function showOrder(order) {
+        currentOrder = order;
+        localStorage.setItem(ORDER_KEY, JSON.stringify(order));
+        $("currentOrderId").value = order.id || "";
+        $("payButton").disabled = !order.id;
+        $("orderMeta").innerHTML = order.id
+          ? '<span class="badge">' + escapeHtml(order.status || "ORDER") + '</span><code>' + escapeHtml(order.id) + '</code>'
+          : "";
+      }
+      function escapeHtml(value) {
+        return String(value).replace(/[&<>"']/g, ch => ({
+          "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+        })[ch]);
+      }
+      async function api(path, options = {}) {
+        const response = await fetch(path, {
+          method: options.method || "GET",
+          headers: {
+            ...(options.token ? { Authorization: "Bearer " + options.token } : {}),
+            ...(options.headers || {})
+          },
+          body: options.body
+        });
+        const text = await response.text();
+        let body = {};
+        try { body = text ? JSON.parse(text) : {}; } catch { body = { message: text }; }
+        if (!response.ok) {
+          throw new Error(body.message || body.error || ("HTTP " + response.status));
+        }
+        log(options.method || "GET", { path, status: response.status, response: body });
+        return body;
+      }
+      async function run(statusId, action) {
+        say(statusId, "Working…");
+        try {
+          await action();
+        } catch (error) {
+          say(statusId, error.message || String(error), true);
+          log("Request failed", { error: error.message || String(error) });
+        }
+      }
+      function requireActor(selectId) {
+        const actor = tokenFor(selectId);
+        if (!actor || !actor.token) throw new Error("Seed actors and select a token first.");
+        return actor;
+      }
+      function requireOrder() {
+        if (!currentOrder || !currentOrder.id) throw new Error("Create an order first.");
+        return currentOrder.id;
+      }
+      function uuid() {
+        if (crypto.randomUUID) return crypto.randomUUID();
+        return ([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g, c =>
+          (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+      }
+
+      $("seedButton").addEventListener("click", () => run("seedStatus", async () => {
+        const result = await api("/api/eval/actors", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            riders: Number($("seedRiders").value),
+            restaurants: Number($("seedRestaurants").value),
+            customers: Number($("seedCustomers").value),
+            near: { lat: Number($("nearLat").value), lng: Number($("nearLng").value) },
+            rider_capacity: Number($("seedCapacity").value)
+          })
+        });
+        actors = result;
+        localStorage.setItem(ACTORS_KEY, JSON.stringify(actors));
+        renderActors();
+        say("seedStatus", "Saved JWTs for " + actors.riders.length + " riders, " +
+          actors.restaurants.length + " restaurants, and " + actors.customers.length + " customers.");
+      }));
+
+      $("newKeyButton").addEventListener("click", () => { $("idempotencyKey").value = uuid(); });
+      $("createOrderButton").addEventListener("click", () => run("orderStatus", async () => {
+        const customer = requireActor("customerSelect");
+        const restaurant = requireActor("restaurantSelect");
+        if (!$("idempotencyKey").value) $("idempotencyKey").value = uuid();
+        const order = await api("/api/orders", {
+          method: "POST",
+          token: customer.token,
+          headers: { "Content-Type": "application/json", "Idempotency-Key": $("idempotencyKey").value },
+          body: JSON.stringify({
+            restaurantId: restaurant.id,
+            total: Number($("orderTotal").value),
+            deliveryLat: Number($("deliveryLat").value),
+            deliveryLng: Number($("deliveryLng").value)
+          })
+        });
+        showOrder(order);
+        say("orderStatus", "Order created with status " + order.status + ". Send its signed payment webhook next.");
+      }));
+
+      $("payButton").addEventListener("click", () => run("orderStatus", async () => {
+        const secret = $("webhookSecret").value;
+        if (!secret) throw new Error("Enter the webhook signing secret.");
+        const timestamp = Math.floor(Date.now() / 1000).toString();
+        const event = {
+          id: uuid(),
+          type: "payment.succeeded",
+          order_id: requireOrder(),
+          amount: Number($("orderTotal").value)
+        };
+        const rawBody = JSON.stringify(event);
+        const key = await crypto.subtle.importKey(
+          "raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+        );
+        const signatureBytes = new Uint8Array(await crypto.subtle.sign(
+          "HMAC", key, new TextEncoder().encode(timestamp + "." + rawBody)
+        ));
+        const signature = [...signatureBytes].map(byte => byte.toString(16).padStart(2, "0")).join("");
+        const result = await api("/api/payments/webhook", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Signature": "t=" + timestamp + ",v1=" + signature },
+          body: rawBody
+        });
+        say("orderStatus", "Payment webhook " + result.status + "; the order can now be ACCEPTED.");
+      }));
+
+      async function transition(status) {
+        const restaurant = requireActor("restaurantActorSelect");
+        const orderId = requireOrder();
+        const order = await api("/api/orders/" + encodeURIComponent(orderId) + "/status", {
+          method: "POST",
+          token: restaurant.token,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status })
+        });
+        showOrder(order);
+        say("restaurantStatus", "Order status is now " + order.status + ".");
+      }
+      $("acceptedButton").addEventListener("click", () =>
+        run("restaurantStatus", () => transition("ACCEPTED")));
+      $("readyButton").addEventListener("click", () =>
+        run("restaurantStatus", () => transition("READY")));
+
+      async function pingLocation() {
+        const rider = requireActor("riderSelect");
+        const lat = Number($("riderLat").value) + (Math.random() - .5) * .00002;
+        const lng = Number($("riderLng").value) + (Math.random() - .5) * .00002;
+        await api("/api/riders/" + encodeURIComponent(rider.id) + "/location", {
+          method: "POST",
+          token: rider.token,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lat, lng })
+        });
+        say("riderStatus", "Location ping sent for " + rider.id + ".");
+      }
+      $("pingButton").addEventListener("click", () => run("riderStatus", pingLocation));
+      $("autoPingButton").addEventListener("click", () => {
+        if (pingTimer) {
+          clearInterval(pingTimer);
+          pingTimer = null;
+          $("autoPingButton").textContent = "Start 5s GPS pings";
+          say("riderStatus", "Simulated GPS pings stopped.");
+          return;
+        }
+        run("riderStatus", async () => {
+          await pingLocation();
+          pingTimer = setInterval(() => run("riderStatus", pingLocation), 5000);
+          $("autoPingButton").textContent = "Stop GPS pings";
+        });
+      });
+
+      async function refreshOffers() {
+        const rider = requireActor("riderSelect");
+        const result = await api("/api/riders/" + encodeURIComponent(rider.id) + "/offers", {
+          token: rider.token
+        });
+        const list = $("offersList");
+        list.replaceChildren();
+        result.offers.forEach(offer => {
+          const row = document.createElement("div");
+          row.className = "offer";
+          const details = document.createElement("span");
+          details.innerHTML = "<strong>Offer</strong> <code>" + escapeHtml(offer.offer_id) +
+            "</code><br>Order <code>" + escapeHtml(offer.order_id) + "</code>";
+          const accept = document.createElement("button");
+          accept.textContent = "Accept";
+          accept.addEventListener("click", () => run("riderStatus", async () => {
+            const result = await api("/api/riders/" + encodeURIComponent(rider.id) +
+              "/offers/" + encodeURIComponent(offer.offer_id) + "/accept", {
+                method: "POST", token: rider.token
+              });
+            say("riderStatus", "Accepted offer for order " + result.order_id + ".");
+            await refreshOffers();
+          }));
+          row.append(details, accept);
+          list.append(row);
+        });
+        say("riderStatus", result.offers.length + " active offer(s) for this rider.");
+      }
+      $("offersButton").addEventListener("click", () => run("riderStatus", refreshOffers));
+
+      $("connectButton").addEventListener("click", () => run("sseStatus", async () => {
+        const customer = requireActor("customerSelect");
+        const orderId = requireOrder();
+        if (eventSource) eventSource.close();
+        const url = "/api/orders/" + encodeURIComponent(orderId) + "/track?token=" +
+          encodeURIComponent(customer.token);
+        eventSource = new EventSource(url);
+        eventSource.onopen = () => say("sseStatus", "Connected to the order tracking stream.");
+        eventSource.onerror = () => say("sseStatus", "SSE connection interrupted or reconnecting.", true);
+        const appendEvent = event => {
+          $("stream").textContent = (event.type + "  " + event.data + "\n\n" +
+            $("stream").textContent).slice(0, 16000);
+        };
+        ["snapshot", "status", "rider_location", "payment_succeeded", "update"].forEach(name =>
+          eventSource.addEventListener(name, appendEvent));
+        eventSource.onmessage = appendEvent;
+        say("sseStatus", "Connecting…");
+      }));
+      $("disconnectButton").addEventListener("click", () => {
+        if (eventSource) eventSource.close();
+        eventSource = null;
+        say("sseStatus", "Disconnected.");
+      });
+
+      $("supportButton").addEventListener("click", () => run("supportStatus", async () => {
+        const customer = requireActor("customerSelect");
+        const result = await api("/api/support/ask", {
+          method: "POST",
+          token: customer.token,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            orderId: requireOrder(),
+            question: $("supportQuestion").value
+          })
+        });
+        $("supportResult").textContent = JSON.stringify(result, null, 2);
+        say("supportStatus", "Support response received (grounded: " + result.grounded + ").");
+      }));
+
+      renderActors();
+      if (currentOrder) showOrder(currentOrder);
+      $("idempotencyKey").value = uuid();
+    })();
+  </script>
+</body>
+</html>

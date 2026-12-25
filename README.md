@@ -2,6 +2,8 @@
 
 Real-time food delivery, concurrent rider dispatch, live SSE order tracking, and grounded AI support backend built with Java 21, Spring Boot 3.4, PostgreSQL, Redis, and Flyway.
 
+The built-in **Live Control Center** is available at `http://localhost:8080/` after starting the application. It exercises actor seeding, orders and signed payment webhooks, restaurant transitions, rider dispatch/location, SSE tracking, and grounded support. Configuration examples are in [`.env.example`](.env.example); Spring Boot does not load that file automatically, so export its values in your shell or deployment environment.
+
 ## Core Architecture
 
 - Role-Based JWT Auth & Unified Errors: Stateless Spring Security (CUSTOMER, RESTAURANT, RIDER, ADMIN) with consistent JSON error envelopes (code, message, status, timestamp, details).
@@ -43,6 +45,8 @@ Do not use the development fallback secrets in production.
 
 On Windows, run the Maven wrapper commands as `.\mvnw.cmd spring-boot:run` and `.\mvnw.cmd test`.
 
+The optional G2 load run is `python scripts/simulate_load.py`. It creates 100 riders, 5 restaurants, 50 customers, and 200 orders in the configured local database; its `BASE_URL` guard accepts only `localhost`, `127.0.0.1`, or `[::1]`.
+
 ## Key API Endpoints
 
 - GET /health: Public health check
@@ -59,3 +63,34 @@ On Windows, run the Maven wrapper commands as `.\mvnw.cmd spring-boot:run` and `
 - POST /api/riders/{id}/offers/{offerId}/accept: Atomically accept dispatch offer (RIDER)
 - GET /api/orders/{id}/track: Live SSE tracking stream
 - POST /api/support/ask: Grounded AI support with delay diagnostics
+
+## Test Logins & Actor Seeding
+
+There are no fixed login credentials or login endpoint. In evaluation mode, seed test actors and receive role JWTs from the public `POST /api/eval/actors` endpoint:
+
+```sh
+curl -sS -X POST http://localhost:8080/api/eval/actors \
+  -H "Content-Type: application/json" \
+  -d '{"riders":3,"restaurants":1,"customers":1,"near":{"lat":21.1702,"lng":72.8311},"rider_capacity":2}'
+```
+
+The response contains actor IDs and JWTs for the seeded riders, restaurant, and customer. The evaluation endpoint is enabled by default for local development; set `ENABLE_EVAL_HOOKS=false` outside evaluation environments. The Live Control Center can seed actors and retain their tokens in browser local storage for this local demo.
+
+## Feature Status
+
+| ID | Status | Implemented capability |
+| --- | --- | --- |
+| M1 | Complete | Stateless JWT authentication with CUSTOMER, RESTAURANT, RIDER, and ADMIN roles. |
+| M2 | Complete | Idempotent order creation, validated status transitions, and order event history. |
+| M3 | Complete | HMAC-signed payment webhook, replay-window check, and provider-event deduplication. |
+| M4 | Complete | Redis GEO-based nearby rider selection, timed offers, and transactional offer acceptance. |
+| M5 | Complete | Authorized SSE order tracking with snapshot, live updates, and Haversine ETA. |
+| M6 | Complete | A PLACED order cannot transition to ACCEPTED until `paid_at` is set by successful payment processing. |
+| M7 | Complete | Grounded support diagnostics from database/Redis tools with optional Gemini phrasing and deterministic fallback. |
+| G1 | Complete | Deterministic support tools and delay classification are exposed through `POST /api/support/ask`. |
+| G2 | Complete | `scripts/simulate_load.py` exercises seeded actors, payments, orders, and concurrent offer acceptance against a local instance. |
+| Bonus | Complete | Rider capacity permits multiple active assignments up to the configured per-rider capacity; this is capacity-based assignment, not route batching. |
+
+## AI Usage Log
+
+AI assistance was used to scaffold the single-file control center and load-simulation workflow and to draft/update repository documentation. The implementation was checked against the existing controllers, DTOs, services, and SQL rather than introducing new endpoints. Concurrency lock ordering was reviewed against `DispatchRepository.acceptOfferAtomically`; webhook signing was checked against the server's `t + "." + rawBody` HMAC-SHA256 verification; SQL behavior was reviewed against `V1__init.sql` and the `JdbcTemplate` statements. The Maven test suite exercises concurrent rider acceptance and its one-winner invariant.
